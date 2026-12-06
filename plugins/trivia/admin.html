@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>trivia — settings</title>
+<link rel="stylesheet" href="/style.css">
+<style>
+  body { background: var(--bg, #0a0a0a); color: var(--text, #eee); margin: 1rem; }
+  h2 { margin: 0 0 .3rem; }
+</style>
+</head>
+<body>
+  <section>
+    <h2>TRIVIA</h2>
+    <p style="font-size:0.8rem;opacity:0.75;margin-bottom:0.8rem">
+      A question airs on the channel you pick, during its bump/commercial breaks. Scope a question to a
+      channel (or leave it unscoped &mdash; unscoped ones never air). Viewers vote with the first 4 answer
+      emojis (1st&nbsp;&rarr;&nbsp;a &hellip; 4th&nbsp;&rarr;&nbsp;d).
+    </p>
+
+    <div style="border:1px solid rgba(255,255,255,.16);border-radius:.6rem;padding:.85rem .95rem;display:flex;flex-direction:column;gap:.7rem">
+      <div><label>question</label><input id="tq" maxlength="200" placeholder="e.g. First channel on TV?" style="width:100%"></div>
+      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:.5rem">
+        <div><label>a</label><input id="ta" maxlength="80" placeholder="answer a"></div>
+        <div><label>b</label><input id="tb" maxlength="80" placeholder="answer b"></div>
+        <div><label>c</label><input id="tc" maxlength="80" placeholder="answer c"></div>
+        <div><label>d</label><input id="td" maxlength="80" placeholder="answer d"></div>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:.5rem">
+        <div><label>correct answer</label><select id="tans"><option>a</option><option>b</option><option>c</option><option>d</option></select></div>
+        <div><label>channel (airs here)</label><select id="tchannel"><option value="">— unscoped —</option></select></div>
+        <div><label>show (optional)</label><input id="tshow" maxlength="120" placeholder="e.g. South Park"></div>
+        <div><label>tags (comma)</label><input id="ttags" maxlength="80" placeholder="90s, sci-fi"></div>
+      </div>
+      <div class="row" style="margin-top:.1rem">
+        <button id="trivia-add">add question</button>
+        <span class="status" id="trivia-status"></span>
+      </div>
+    </div>
+
+    <div id="trivia-list" style="margin-top:.9rem;font-size:0.8rem"></div>
+  </section>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  function escapeHtml(s) { return String(s).replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c])); }
+  function setStatus(el, ok, text) { el.className = 'status ' + (ok ? 'ok' : 'err'); el.textContent = text; }
+  async function api(path, body) {
+    const r = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : undefined);
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || r.status);
+    return j;
+  }
+
+  let channels = [];
+  async function loadChannels() {
+    try { const d = await (await fetch('/api/admin/lineup')).json(); channels = d.channels || []; } catch (e) { channels = []; }
+  }
+  function chanName(id) { const c = channels.find((x) => x.id === id); return c ? (c.dial + ' ' + c.name) : id; }
+  function populateChannel(sel, cur) {
+    if (!sel) return;
+    const first = sel.querySelector('option');
+    sel.innerHTML = '';
+    if (first) sel.appendChild(first);
+    channels.forEach((c) => { const o = document.createElement('option'); o.value = c.id; o.textContent = `${c.dial} ${c.emoji} ${c.name}`; sel.appendChild(o); });
+    if (cur) sel.value = cur;
+  }
+
+  async function loadTrivia() {
+    const box = $('trivia-list'); if (!box) return;
+    let list;
+    try { const r = await (await fetch('/api/admin/trivia')).json(); list = r.trivia || []; }
+    catch (e) { box.innerHTML = '<span class="status err">' + escapeHtml(e.message) + '</span>'; return; }
+    if (!list.length) { box.innerHTML = '<span style="opacity:0.5">no trivia yet — add one above</span>'; return; }
+
+    const chip = (t) => '<span style="display:inline-block;padding:0 .4rem;margin:0 .15rem 0 0;border:1px solid rgba(255,255,255,.28);border-radius:9px;font-size:.7rem;opacity:.85">' + escapeHtml(t) + '</span>';
+    const chanOpts = (cur) => '<select data-chan class="q-chan" style="font-size:.72rem;padding:.1rem .3rem;background:rgba(0,0,0,.25);color:inherit;border:1px solid rgba(255,255,255,.25);border-radius:.35rem">' +
+      '<option value=""' + (cur ? '' : ' selected') + '>— unscoped —</option>' +
+      channels.map((c) => '<option value="' + escapeHtml(c.id) + '"' + (cur === c.id ? ' selected' : '') + '>' + escapeHtml(c.dial + ' ' + c.name) + '</option>').join('') +
+      '</select>';
+    const row = (q) => {
+      const correct = String(q.answer || 'a').toLowerCase();
+      const val = { a: q.a, b: q.b, c: q.c, d: q.d };
+      const opts = ['a', 'b', 'c', 'd'].map((letter) =>
+        '<span style="opacity:' + (letter === correct ? '1' : '.5') + ';margin-right:.4rem">' + letter.toUpperCase() + ' ' + escapeHtml(val[letter] || '—') + (letter === correct ? ' ✓' : '') + '</span>'
+      ).join('');
+      const meta = [(q.shows && q.shows.length) ? q.shows.map(chip).join('') : null, (q.tags && q.tags.length) ? q.tags.map(chip).join('') : null].filter(Boolean).join(' ');
+      return '<div data-qid="' + q.id + '" style="display:flex;gap:.5rem;align-items:flex-start;padding:.4rem 0;border-bottom:1px solid rgba(255,255,255,.08)">' +
+        '<input type="checkbox" data-flag="' + q.id + '" ' + (q.flagged ? 'checked' : '') + ' style="margin-top:.2rem;width:auto;flex:none" title="uncheck to pull out of rotation">' +
+        '<span style="min-width:0;flex:1"><b>' + escapeHtml(q.q || '') + '</b>' +
+        '<div style="margin-top:.15rem;opacity:.9">' + opts + '</div>' +
+        '<div style="margin-top:.25rem;display:flex;align-items:center;gap:.4rem;flex-wrap:wrap"><span style="opacity:.55;font-size:.72rem">airs on</span> ' + chanOpts(q.channel) + (meta ? '<span style="opacity:.6">' + meta + '</span>' : '') + '</div>' +
+        '</span>' +
+        '<button data-del="' + q.id + '" title="delete this question" style="flex:none;background:transparent;border:1px solid #7a4a4a;color:#ff9a9a;padding:.15rem .55rem;font-size:.72rem;cursor:pointer">del</button>' +
+        '</div>';
+    };
+
+    // Airing channels (in lineup order) first; "unscoped" last.
+    const idx = (id) => channels.findIndex((c) => c.id === id);
+    const groups = new Map();
+    for (const q of list) { const k = q.channel || '__unscoped__'; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(q); }
+    const keys = [...groups.keys()].sort((a, b) => {
+      if (a === '__unscoped__') return 1;
+      if (b === '__unscoped__') return -1;
+      return (idx(a) - idx(b)) || String(a).localeCompare(String(b));
+    });
+    const block = (label, arr) =>
+      '<details open style="margin-bottom:.55rem;border:1px solid rgba(255,255,255,.16);border-radius:.55rem;overflow:hidden">' +
+      '<summary style="cursor:pointer;list-style:none;padding:.5rem .75rem;font-weight:700;color:var(--yellow);background:rgba(255,255,255,.05)">' + escapeHtml(label) + ' <span style="opacity:.55;font-weight:400">· ' + arr.length + '</span></summary>' +
+      '<div style="padding:.2rem .75rem .5rem">' + arr.map(row).join('') + '</div></details>';
+    box.innerHTML = keys.map((k) => block(k === '__unscoped__' ? 'unscoped (never airs)' : chanName(k), groups.get(k))).join('');
+
+    box.onclick = async (e) => {
+      const del = e.target.closest('[data-del]');
+      if (del) { if (confirm('Delete this question?')) { try { await api('/api/admin/trivia', { id: del.dataset.del, delete: true }); loadTrivia(); } catch (err) { setStatus($('trivia-status'), false, err.message); } } return; }
+      const flag = e.target.closest('[data-flag]');
+      if (flag) { try { await api('/api/admin/trivia', { id: flag.dataset.flag, flagged: flag.checked }); loadTrivia(); } catch (err) {} }
+    };
+    box.onchange = async (e) => {
+      const sel = e.target.closest('select[data-chan]'); if (!sel) return;
+      const rowEl = sel.closest('[data-qid]'); if (!rowEl) return;
+      try { await api('/api/admin/trivia', { id: rowEl.dataset.qid, channel: sel.value || null }); loadTrivia(); } catch (err) {}
+    };
+  }
+
+  $('trivia-add').onclick = async () => {
+    const q = $('tq').value.trim();
+    if (!q || !$('ta').value || !$('tb').value || !$('tc').value || !$('td').value) return setStatus($('trivia-status'), false, 'fill the question and all four answers');
+    try {
+      await api('/api/admin/trivia', {
+        q: q, a: $('ta').value.trim(), b: $('tb').value.trim(), c: $('tc').value.trim(), d: $('td').value.trim(),
+        answer: ($('tans').value || 'a').trim().toLowerCase(),
+        tags: $('ttags').value,
+        channel: $('tchannel').value || null,
+        shows: $('tshow').value ? $('tshow').value.split(',').map((s) => s.trim()).filter(Boolean) : undefined
+      });
+      setStatus($('trivia-status'), true, 'added');
+      $('tq').value = ''; $('ta').value = ''; $('tb').value = ''; $('tc').value = ''; $('td').value = ''; $('tans').value = 'a'; $('ttags').value = ''; $('tchannel').value = ''; $('tshow').value = '';
+      loadTrivia();
+    } catch (e) { setStatus($('trivia-status'), false, e.message); }
+  };
+
+  (async () => { await loadChannels(); populateChannel($('tchannel')); loadTrivia(); })();
+</script>
+</body>
+</html>

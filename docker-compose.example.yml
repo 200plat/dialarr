@@ -1,0 +1,44 @@
+# Dialarr — Docker Compose Example
+#
+# Copy to docker-compose.yml and adjust the paths for your library.
+#
+# The one thing worth reading: if your media lives behind a FUSE/network mount
+# (rclone, nzbdav, mergerfs, a network share) that can be remounted, mount the
+# PARENT directory with `rslave` propagation, exactly like Plex and Emby do.
+# Without it, remounting the underlying mount leaves this container pointing at
+# the old, dead mount — every read fails with "Socket not connected" and every
+# episode flags broken — and only a `docker restart` clears it. With `rslave`,
+# the remount propagates in and the container just sees it working again.
+#
+#   /mnt:/mnt:rslave        <- parent, shared propagation (survives remounts)
+#   NOT  /mnt/remote/nzbdav:/mnt/remote/nzbdav:ro   <- direct bind, goes stale
+#
+# See README.md "Library behind a remountable mount" for the full explanation.
+
+services:
+  dialarr:
+    build: .
+    container_name: dialarr
+    ports:
+      - "3005:3005"
+    environment:
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
+      - PORT=${PORT:-3005}
+      - CONTENT_DIR=${CONTENT_DIR:-}
+      - MOVIES_DIR=${MOVIES_DIR:-}
+      - PROBE_TIMEOUT=${PROBE_TIMEOUT:-30000}
+      - TC_BAD_RETRY_MS=${TC_BAD_RETRY_MS:-3600000}
+      - TC_PARALLEL=${TC_PARALLEL:-2}
+    volumes:
+      - ./media:/app/media
+      - ./data:/app/data
+      # Mount the library parent with rslave so remounts propagate into the
+      # container. Comment out the /mnt line below if your media is plain local disk.
+      - /mnt:/mnt:rslave
+      - /etc/localtime:/etc/localtime:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:3005/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
